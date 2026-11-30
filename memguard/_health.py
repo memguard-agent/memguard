@@ -23,8 +23,9 @@ STATE_DIR = Path(os.environ.get("MEMGUARD_STATE_DIR",
                                 os.path.expanduser("~/.cache/memguard")))
 HEARTBEAT = STATE_DIR / "heartbeat"
 
-#: The armed watchdog beats every 15 s. Older than this means it is not running or not
-#: sampling; generous enough that a slow sample under pressure is not "down".
+#: The armed watchdog beats every 15 s. Older than this, in time the Mac was awake, means
+#: it is not running or not sampling; generous enough that a slow sample under pressure
+#: is not "down".
 STALE_S = 90.0
 
 
@@ -57,21 +58,54 @@ def restart_command() -> str:
     return " && ".join(shlex.join(argv) for argv in restart_argvs())
 
 
+def _awake_s() -> float:
+    """Seconds this Mac has been awake since it booted. This clock stands still while
+    the Mac sleeps, as does time.monotonic(), on which the watchdog paces its beats."""
+    return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
+
+def _booted_at() -> float:
+    """When this Mac booted (CLOCK_MONOTONIC keeps counting through sleep)."""
+    return time.time() - time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
 def beat() -> None:
-    """Called by the armed watchdog every memwatch.HEARTBEAT_EVERY_S (15 s)."""
+    """Called by the armed watchdog every memwatch.HEARTBEAT_EVERY_S (15 s). The file
+    holds the awake clock at the beat; its mtime is the wall-clock time of the beat."""
+    stamp = HEARTBEAT.with_name(f"{HEARTBEAT.name}.{os.getpid()}")
     try:
-        os.utime(HEARTBEAT)
+        stamp.write_text(repr(_awake_s()))
     except FileNotFoundError:
         HEARTBEAT.parent.mkdir(parents=True, exist_ok=True)
-        HEARTBEAT.touch()
+        stamp.write_text(repr(_awake_s()))
+    os.replace(stamp, HEARTBEAT)       # a reader never sees a half-written beat
+
+
+def last_beat_at() -> Optional[float]:
+    """Wall-clock time of the last beat, or None if the watchdog never beat."""
+    try:
+        return HEARTBEAT.stat().st_mtime
+    except FileNotFoundError:
+        return None
 
 
 def heartbeat_age_s() -> Optional[float]:
-    """Seconds since the last beat, or None if the watchdog never beat."""
+    """Seconds the Mac has been AWAKE since the last beat, or None if the watchdog
+    never beat. Sleep does not count: the watchdog cannot beat while the Mac sleeps,
+    and after waking it beats once 15 s of awake time have passed since its last beat,
+    so by the wall clock every wake looked like a watchdog that was down."""
     try:
-        return time.time() - HEARTBEAT.stat().st_mtime
+        beat_at = HEARTBEAT.stat().st_mtime
+        awake_at_beat = HEARTBEAT.read_text()
     except FileNotFoundError:
         return None
+    if beat_at < _booted_at():         # the awake clock restarted at boot
+        return _awake_s()
+    if not awake_at_beat:
+        # DEPRECATED: a watchdog up to 0.4.1 only touched the file. One keeps beating
+        # while an upgrade replaces the code around it, until the installer restarts it.
+        return time.time() - beat_at
+    return _awake_s() - float(awake_at_beat)
 
 
 def is_down() -> bool:
@@ -81,9 +115,9 @@ def is_down() -> bool:
 
 def down_since() -> str:
     """When the last beat was, for messages ("15:10"), or "unknown"."""
-    age = heartbeat_age_s()
-    return "unknown" if age is None else time.strftime(
-        "%H:%M", time.localtime(time.time() - age))
+    beat_at = last_beat_at()
+    return "unknown" if beat_at is None else time.strftime(
+        "%H:%M", time.localtime(beat_at))
 
 
 def last_error() -> Optional[str]:
@@ -95,8 +129,8 @@ def last_error() -> Optional[str]:
         lines = [l for l in ERR_LOG.read_text(errors="replace").splitlines() if l.strip()]
     except FileNotFoundError:
         return None
-    age = heartbeat_age_s()
-    if not lines or (age is not None and written < time.time() - age):
+    beat_at = last_beat_at()
+    if not lines or (beat_at is not None and written < beat_at):
         return None
     return lines[-1].strip()[:160]
 

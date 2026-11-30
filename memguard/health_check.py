@@ -34,9 +34,6 @@ def _show_log() -> None:
 def main() -> int:
     if not _health.is_down() or _snoozed():
         return 0
-    time.sleep(5)                 # just woke from sleep? the watchdog beats within 1 s
-    if not _health.is_down():
-        return 0
     choice = _desktop.dialog(
         f"memguard is not running (since {_health.down_since()}), so your Mac is not "
         f"protected against running out of memory.\n\nWhy: {_health.diagnosis()}",

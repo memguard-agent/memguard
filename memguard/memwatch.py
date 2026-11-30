@@ -124,8 +124,8 @@ KILL_FALLING_GB_S = float(os.environ.get("MEMWATCH_KILL_FALLING_GB_S", 0.1))
 DISK_WARN_GB = float(os.environ.get("MEMWATCH_DISK_WARN_GB", 20.0))
 SWAP_DIR = "/private/var/vm"
 
-#: How often the armed watchdog proves it is alive (memguard._health): ~5 us per beat,
-#: an mtime update only. Well inside _health.STALE_S (90 s).
+#: How often the armed watchdog proves it is alive (memguard._health): one small file
+#: written per beat. Well inside _health.STALE_S (90 s).
 HEARTBEAT_EVERY_S = 15.0
 
 #: Swap room the thresholds assume. Free memory includes inactive pages that macOS

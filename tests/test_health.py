@@ -14,9 +14,11 @@ from memguard import _desktop, _health, _inbox, agent_hook, health_check
 SESSION = "health-test-session"
 
 
-def _stop_beating(age_s=_health.STALE_S + 60):
-    old = time.time() - age_s
-    os.utime(_health.HEARTBEAT, (old, old))
+def _stop_beating(awake_s=_health.STALE_S + 60, asleep_s=0.0):
+    """The last beat was awake_s of awake time ago; the Mac also slept asleep_s since."""
+    _health.HEARTBEAT.write_text(repr(_health._awake_s() - awake_s))
+    at = time.time() - awake_s - asleep_s
+    os.utime(_health.HEARTBEAT, (at, at))
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +37,37 @@ class TestHeartbeat:
 
     def test_a_watchdog_that_never_beat_is_down(self):
         _health.HEARTBEAT.unlink()
+        assert _health.is_down()
+
+    def test_a_mac_that_slept_since_the_last_beat_is_not_down(self):
+        """2026-11-30: opening the lid showed "memguard is not running". The watchdog
+        cannot beat while the Mac sleeps, and after waking it beats only once 15 s of
+        awake time have passed since its last beat."""
+        _stop_beating(awake_s=10, asleep_s=8 * 3600)
+        assert not _health.is_down()
+        assert _health.down_since() == time.strftime(
+            "%H:%M", time.localtime(_health.HEARTBEAT.stat().st_mtime))
+
+    def test_a_watchdog_down_before_the_mac_slept_is_still_down(self):
+        _stop_beating(asleep_s=8 * 3600)
+        assert _health.is_down()
+
+    def test_a_beat_from_before_the_last_boot_counts_the_time_since_boot(self, monkeypatch):
+        """The awake clock restarts at boot: a stamp from the previous boot says nothing."""
+        _stop_beating(awake_s=-5000, asleep_s=6000)       # stamp ahead of this boot's clock
+        monkeypatch.setattr(_health, "_booted_at", lambda: time.time() - 600)
+        monkeypatch.setattr(_health, "_awake_s", lambda: 30.0)
+        assert not _health.is_down()                       # booted 30 awake seconds ago
+        monkeypatch.setattr(_health, "_awake_s", lambda: 300.0)
+        assert _health.is_down()
+
+    def test_a_beat_without_an_awake_stamp_is_aged_by_the_wall_clock(self):
+        """Watchdogs up to 0.4.1 only touched the file; one keeps running, and beating,
+        while an upgrade replaces the code around it."""
+        _health.HEARTBEAT.write_text("")
+        assert not _health.is_down()
+        old = time.time() - _health.STALE_S - 60
+        os.utime(_health.HEARTBEAT, (old, old))
         assert _health.is_down()
 
 
@@ -78,7 +111,6 @@ class TestHealthCheckDialog:
     @pytest.fixture
     def down(self, monkeypatch):
         _stop_beating()
-        monkeypatch.setattr(health_check.time, "sleep", lambda _s: None)
         asked, done = [], []
         monkeypatch.setattr(health_check, "_show_log", lambda: done.append("log"))
         monkeypatch.setattr(_desktop, "notification", lambda t, m: done.append("notified"))
@@ -91,6 +123,12 @@ class TestHealthCheckDialog:
 
     def test_nothing_happens_while_the_watchdog_beats(self, monkeypatch):
         monkeypatch.setattr(_desktop, "dialog", lambda *a, **k: pytest.fail("asked"))
+        assert health_check.main() == 0
+
+    def test_nothing_is_asked_when_the_mac_wakes_from_sleep(self, monkeypatch):
+        _stop_beating(awake_s=10, asleep_s=8 * 3600)
+        monkeypatch.setattr(_desktop, "dialog", lambda *a, **k: pytest.fail("asked"))
+        monkeypatch.setattr(health_check.time, "sleep", lambda _s: pytest.fail("waited"))
         assert health_check.main() == 0
 
     def test_the_person_is_offered_restart_log_and_later(self, down, monkeypatch):
@@ -130,6 +168,10 @@ class TestHookDownNotice:
         return out.getvalue()
 
     def test_silent_while_up(self, monkeypatch):
+        assert self._run(monkeypatch) == ""
+
+    def test_silent_when_the_mac_wakes_from_sleep(self, monkeypatch):
+        _stop_beating(awake_s=10, asleep_s=8 * 3600)
         assert self._run(monkeypatch) == ""
 
     def test_down_tells_person_and_agent_with_options_once(self, monkeypatch):
