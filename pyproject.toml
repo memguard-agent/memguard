@@ -6,6 +6,7 @@ license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "psutil>=7.2.2",
+    "pyobjc-framework-cocoa>=13.1",
 ]
 
 [build-system]

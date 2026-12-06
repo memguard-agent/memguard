@@ -18,10 +18,13 @@ LABEL = "com.memguard.memwatch"
 HEALTHCHECK_LABEL = "com.memguard.healthcheck"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 ERR_LOG = Path(__file__).resolve().parents[1] / "logs" / "memwatch.err.log"
+LOG = ERR_LOG.with_name("memwatch.log")
 
 STATE_DIR = Path(os.environ.get("MEMGUARD_STATE_DIR",
                                 os.path.expanduser("~/.cache/memguard")))
 HEARTBEAT = STATE_DIR / "heartbeat"
+#: Present while the person has switched the watchdog off (turn_off).
+OFF = STATE_DIR / "off"
 
 #: The armed watchdog beats every 15 s. Older than this, in time the Mac was awake, means
 #: it is not running or not sampling; generous enough that a slow sample under pressure
@@ -79,6 +82,7 @@ def beat() -> None:
         HEARTBEAT.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(repr(_awake_s()))
     os.replace(stamp, HEARTBEAT)       # a reader never sees a half-written beat
+    OFF.unlink(missing_ok=True)        # a beating watchdog is on, however it was started
 
 
 def last_beat_at() -> Optional[float]:
@@ -108,7 +112,34 @@ def heartbeat_age_s() -> Optional[float]:
     return _awake_s() - float(awake_at_beat)
 
 
+def is_off() -> bool:
+    """Did the person switch the watchdog off? Off lasts until turn_on() or the next
+    login, when launchd starts the watchdog again."""
+    return OFF.exists()
+
+
+def turn_off() -> None:
+    """Stop the watchdog because the person asked. It resumes a job it holds suspended
+    before it exits. The mark is written once the watchdog is gone (bootout returns
+    about a second earlier): a last beat would remove it."""
+    subprocess.run(["launchctl", "bootout", service()], capture_output=True, timeout=30)
+    deadline = time.monotonic() + 15
+    while _loaded(LABEL) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    OFF.parent.mkdir(parents=True, exist_ok=True)
+    OFF.touch()
+
+
+def turn_on() -> bool:
+    """Start the watchdog again after turn_off(); True once it is beating."""
+    OFF.unlink(missing_ok=True)
+    return restart()
+
+
 def is_down() -> bool:
+    """Is the watchdog not running although it should be? Not when it is off."""
+    if is_off():
+        return False
     age = heartbeat_age_s()
     return age is None or age > STALE_S
 

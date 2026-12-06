@@ -1,7 +1,7 @@
 """Pin machine-local memwatch configuration so tests never depend on this box's files."""
 import pytest
 
-from memguard import _health, health_check, memwatch
+from memguard import _health, _history, health_check, memwatch
 
 #: Stand-ins for a machine's exemption file (~/.config/memguard/exempt).
 TEST_EXEMPT_PATTERNS = ("protected_service", "redis-server", "/Applications/Database.app")
@@ -19,5 +19,8 @@ def _pin_memwatch_config(monkeypatch):
 def _pin_health_state(tmp_path, monkeypatch):
     """A healthy, beating watchdog unless a test says otherwise; never this Mac's."""
     monkeypatch.setattr(_health, "HEARTBEAT", tmp_path / "heartbeat")
+    monkeypatch.setattr(_health, "OFF", tmp_path / "off")
     monkeypatch.setattr(health_check, "SNOOZE", tmp_path / "snooze")
+    monkeypatch.setattr(_history, "HISTORY", tmp_path / "history.jsonl")
+    monkeypatch.setattr(_history, "LEVELS", tmp_path / "levels.jsonl")
     _health.beat()

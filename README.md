@@ -19,6 +19,7 @@ Requires macOS. Tested on macOS 26.5.
 ## What you'll notice
 
 - **Normally, nothing.** memguard uses almost no resources.
+- **A shield in the menu bar** shows that memguard is active. Click it to see how much memory new jobs can still use, how free memory developed over the last hour and which jobs memguard paused or stopped, or to switch memguard off and on. It also tells you when a newer memguard is released.
 - **When memory gets low,** you get a notification naming the job that uses the most memory.
 - **Your Claude Code agents are told too.** An agent learns that its job is using too much memory and how to reduce it, before anything gets paused. It is also told if its job is paused, resumed or stopped.
 - **If your disk is almost full,** you get a notification: macOS needs free disk space when memory runs low, and without it the Mac can freeze. While swap space is short and macOS reports memory pressure, memguard acts earlier, as if less memory were free.

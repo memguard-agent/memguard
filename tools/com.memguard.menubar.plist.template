@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  launchd agent: the memguard menu bar icon (memguard/menubar.py). It shows that the
+  watchdog is running, how much memory new jobs can still use, and what the watchdog
+  did recently. Rendered by tools/install_memwatch.sh (@REPO@, @UV@).
+
+  It only displays; the watchdog does not depend on it.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.memguard.menubar</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@UV@</string>
+        <string>run</string>
+        <string>--no-sync</string>
+        <string>python</string>
+        <string>-m</string>
+        <string>memguard.menubar</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@REPO@</string>
+
+    <!-- A menu bar icon needs a logged-in desktop session. -->
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>@REPO@/logs/menubar.log</string>
+    <key>StandardErrorPath</key>
+    <string>@REPO@/logs/menubar.log</string>
+</dict>
+</plist>

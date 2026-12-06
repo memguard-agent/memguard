@@ -42,3 +42,8 @@ def dialog(text: str, buttons: tuple[str, ...], timeout_s: int = 600) -> str:
         if key.strip() == "button returned":
             return value.strip()
     return ""
+
+
+def open_in_console(path) -> None:
+    """Show a log file in Console.app."""
+    subprocess.run(["open", "-a", "Console", str(path)], capture_output=True)

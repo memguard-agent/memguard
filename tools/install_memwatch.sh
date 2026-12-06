@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install / remove the memguard OOM watchdog as a per-user launchd agent (macOS),
-# together with its health check (asks the person what to do if the watchdog is down).
+# together with its health check (asks the person what to do if the watchdog is down)
+# and its menu bar icon (status, room for new jobs, recent activity).
 #
 #   tools/install_memwatch.sh              # render plist, load it, show status
 #   tools/install_memwatch.sh --uninstall  # unload and remove
@@ -11,7 +12,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL="com.memguard.memwatch"
-LABELS="$LABEL com.memguard.healthcheck"
+LABELS="$LABEL com.memguard.healthcheck com.memguard.menubar"
 
 case "${1:-install}" in
   --uninstall)

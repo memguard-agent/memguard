@@ -67,9 +67,9 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Iterable, NamedTuple, Optional
 
-from memguard import _desktop, _health, _inbox
+from memguard import _desktop, _health, _history, _inbox
 
 GB = 1024.0 ** 3
 
@@ -650,7 +650,9 @@ def notify(title: str, message: str, tty: str = "", dry_run: bool = False,
     """Tell everyone who must know: the human and, when `pid` was started by an AI
     agent, the AGENT itself.
 
-    - Desktop notification and the daemon log, for the human.
+    - Desktop notification and the daemon log, for the human; when the message is
+      about a job (`pid`), also the activity listed by the menu bar icon
+      (`memguard._history`).
     - The agent's inbox (`memguard._inbox`), when `pid` carries an agent session id.
       `memguard.agent_hook` delivers it into the agent's context on its next step, so
       the agent can shrink its job before memwatch suspends it, and shows it to the
@@ -668,6 +670,8 @@ def notify(title: str, message: str, tty: str = "", dry_run: bool = False,
               f"{title}: {message}", flush=True)
         return
     _desktop.notification(title, message)
+    if pid is not None:
+        _history.record(title, message)
     session = _inbox.session_of(pid) if pid is not None else None
     if tty and session is None:
         try:
@@ -789,8 +793,54 @@ def _other_daemon_pids() -> list[int]:
     return [pid for pid in daemons if pid not in lineage]
 
 
+#: The day of the last log line, so that each day's first line is preceded by its date.
+_logged_day = ""
+
+
 def _stamp() -> str:
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    """HH:MM, with which every log line starts. The date is printed once, on a line
+    of its own, before the first line of each day."""
+    global _logged_day
+    day = time.strftime("%Y-%m-%d")
+    if day != _logged_day:
+        _logged_day = day
+        print(f"----- {day} -----", flush=True)
+    return time.strftime("%H:%M")
+
+
+_DAY_LINE = re.compile(r"----- (\d{4}-\d\d-\d\d) -----")
+#: DEPRECATED stamp of a watchdog up to 0.4.1: date and seconds on every line.
+_DATED_LINE = re.compile(r"(\d{4}-\d\d-\d\d) (\d\d:\d\d):\d\d (.*)")
+#: Entries shown by newest_first().
+LOG_VIEW_ENTRIES = 2000
+
+
+def newest_first(log_lines: Iterable[str]) -> str:
+    """The watchdog's log for reading: the newest LOG_VIEW_ENTRIES entries, newest
+    first, each starting with its time as _stamp() writes it, under a line with its
+    day. A file opens at its top, where the log itself has its oldest lines.
+
+    Lines before the first one with a date are left out: the earliest watchdogs
+    wrote no time at all."""
+    entries: list[tuple[str, str]] = []            # (day, line), oldest first
+    day = None
+    for line in log_lines:
+        day_line, dated = _DAY_LINE.fullmatch(line), _DATED_LINE.fullmatch(line)
+        if day_line:
+            day = day_line[1]
+        elif dated:
+            day = dated[1]
+            entries.append((day, f"{dated[2]} {dated[3]}"))
+        elif day is not None:
+            entries.append((day, line))
+    view: list[str] = []
+    shown_day = None
+    for day, line in reversed(entries[-LOG_VIEW_ENTRIES:]):
+        if day != shown_day:
+            view.append(f"----- {day} -----")
+            shown_day = day
+        view.append(line)
+    return "\n".join(view) + "\n"
 
 
 def disk_free_gb() -> float:
@@ -811,6 +861,25 @@ def usable_free_gb(free_gb: float, swap_room: float, pressure_level: int) -> flo
     if pressure_level < PRESSURE_WARNING:
         return free_gb
     return free_gb - max(0.0, SWAP_ROOM_GB - swap_room)
+
+
+class MemoryReading(NamedTuple):
+    """One reading of the Mac's memory, in GB."""
+    usable_free_gb: float      # free memory as every decision counts it
+    ram_free_gb: float
+    total_gb: float
+    swap_used_gb: float
+    swap_room_gb: float
+    pressure_level: int        # 1 normal, 2 warning, 4 critical
+
+
+def read_memory() -> MemoryReading:
+    """The reading the watchdog decides on and the menu bar icon shows."""
+    ram_free_gb, total_gb, swap_used_gb = system_memory()
+    swap_room = swap_room_gb()
+    pressure = kernel_pressure_level()
+    return MemoryReading(usable_free_gb(ram_free_gb, swap_room, pressure), ram_free_gb,
+                         total_gb, swap_used_gb, swap_room, pressure)
 
 
 def kernel_pressure_level() -> int:
@@ -869,6 +938,7 @@ def run_daemon(dry_run: bool = False) -> int:
         raise KeyboardInterrupt(f"signal {signum}")
     signal.signal(signal.SIGTERM, _request_shutdown)
 
+    levels = _history.LevelRecorder()
     last_warn = 0.0
     last_beat = -HEARTBEAT_EVERY_S
     last_disk_warn = -3600.0
@@ -895,18 +965,20 @@ def run_daemon(dry_run: bool = False) -> int:
                 if not dry_run and time.monotonic() - last_beat >= HEARTBEAT_EVERY_S:
                     _health.beat()
                     last_beat = time.monotonic()
-                ram_free_gb, _total, swap_gb = system_memory()
-                swap_room = swap_room_gb()
-                pressure = kernel_pressure_level()
+                memory = read_memory()
                 # Every decision and message below uses the usable figure.
-                free_gb = usable_free_gb(ram_free_gb, swap_room, pressure)
+                free_gb = memory.usable_free_gb
+                if not dry_run:
+                    levels.add(free_gb)
                 action = decide_action(free_gb, state)
                 if free_gb < STOP_FREE_GB or action not in (None, "warn"):
                     # the record a post-mortem needs (alarm zone only: 1 Hz)
                     print(f"{_stamp()} [memguard] sample: usable {free_gb:.1f} GB "
-                          f"(RAM free {ram_free_gb:.1f}, swap room {swap_room:.1f}), "
+                          f"(RAM free {memory.ram_free_gb:.1f}, swap room "
+                          f"{memory.swap_room_gb:.1f}), "
                           f"falling {fall_rate_gb_s(free_gb, state):+.2f} GB/s, kernel "
-                          f"pressure {pressure}, swap used {swap_gb:.1f} "
+                          f"pressure {memory.pressure_level}, swap used "
+                          f"{memory.swap_used_gb:.1f} "
                           f"GB -> {action or 'none'}", flush=True)
                 if time.monotonic() - last_disk_warn > 3600:
                     disk_gb = disk_free_gb()

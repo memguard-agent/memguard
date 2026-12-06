@@ -5,7 +5,6 @@ the person what to do: restart it, see why it failed, or be reminded later.
 """
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 
@@ -28,7 +27,7 @@ def _snooze(seconds: float) -> None:
 
 
 def _show_log() -> None:
-    subprocess.run(["open", "-a", "Console", str(_health.ERR_LOG)], capture_output=True)
+    _desktop.open_in_console(_health.ERR_LOG)
 
 
 def main() -> int:
